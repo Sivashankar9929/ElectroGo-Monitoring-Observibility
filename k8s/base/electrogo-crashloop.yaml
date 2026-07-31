@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: electrogo
+  namespace: prod
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: electrogo
+  template:
+    metadata:
+      labels:
+        app: electrogo
+    spec:
+      containers:
+      - name: electrogo
+        image: busybox
+        command: ["/bin/sh"]
+        args: ["-c", "exit 1"]

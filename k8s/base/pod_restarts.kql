@@ -1,0 +1,3 @@
+﻿KubePodInventory
+| where RestartCount > 0
+| summarize TotalRestarts = count() by bin(TimeGenerated, 15m)

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: electrogo-config
+  namespace: {{ .Values.namespace }}
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  # Port must match service.targetPort in values.yaml — do not hardcode here
+  ASPNETCORE_URLS: "http://+:{{ .Values.service.targetPort }}"

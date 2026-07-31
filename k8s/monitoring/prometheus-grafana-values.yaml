@@ -1,0 +1,126 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 6b — Prometheus + Grafana via the kube-prometheus-stack Helm chart
+# FREE TRIAL sizing: small resource requests, 1 replica, short retention.
+# Deployed into its own "monitoring" namespace, separate from prod/dev.
+#
+# Install:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm repo update
+#   helm install kube-prometheus-stack prometheus-community/kube-prometheus-stack `
+#     --namespace monitoring --create-namespace `
+#     -f k8s/monitoring/prometheus-grafana-values.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+
+fullnameOverride: kube-prometheus-stack
+
+# ── Prometheus ────────────────────────────────────────────────────────────────
+prometheus:
+  prometheusSpec:
+    retention: 7d                    # FREE TRIAL: keep storage small
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        cpu: 250m
+        memory: 700Mi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: default
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 8Gi
+
+    # Auto-discovers ServiceMonitors across all namespaces (electrogo prod/dev
+    # namespaces included) instead of requiring them to carry a specific label.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+
+  service:
+    type: ClusterIP    # reached via `kubectl port-forward` — see runbook
+
+# ── Grafana ────────────────────────────────────────────────────────────────────
+grafana:
+  enabled: true
+  replicas: 1
+
+  # FREE TRIAL: change this before applying, or better — set via
+  # `--set grafana.adminPassword=$env:GRAFANA_ADMIN_PASSWORD` at install time
+  # so it never lands in source control.
+  adminPassword: "changeme-before-apply"
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 150m
+      memory: 256Mi
+
+  service:
+    type: ClusterIP    # reached via `kubectl port-forward` — see runbook
+
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClassName: default
+
+  # Dashboards auto-provisioned on install — no manual import needed.
+  defaultDashboardsEnabled: true
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: default
+          orgId: 1
+          folder: ""
+          type: file
+          disableDeletion: false
+          editable: true
+          options:
+            path: /var/lib/grafana/dashboards/default
+
+  dashboards:
+    default:
+      # Standard community dashboards — AKS/K8s cluster + pod-level views
+      k8s-cluster-summary:
+        gnetId: 15661
+        revision: 1
+        datasource: Prometheus
+      k8s-pod-container-resources:
+        gnetId: 15760
+        revision: 1
+        datasource: Prometheus
+      node-exporter-full:
+        gnetId: 1860
+        revision: 37
+        datasource: Prometheus
+
+# ── Alertmanager ───────────────────────────────────────────────────────────────
+# Kept minimal here — the objectives route alerting through Azure Monitor +
+# Action Groups (email/SMS/Teams) rather than Alertmanager's own receivers, so
+# this just keeps Alertmanager light and running for Prometheus-native rules.
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        cpu: 100m
+        memory: 128Mi
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: default
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 1Gi
+
+# node-exporter and kube-state-metrics ship with the chart by default and are
+# what actually produce the per-pod/container CPU, memory, and restart metrics
+# — left at chart defaults, no overrides needed for a small cluster.

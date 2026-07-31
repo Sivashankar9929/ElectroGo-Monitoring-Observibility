@@ -1,0 +1,80 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 6b — KQL queries for Log Analytics
+// Run these in: Azure Portal → Log Analytics Workspace (log-electrogo-prod)
+//               → Logs blade. Also usable as the query body for
+//               azurerm_monitor_scheduled_query_rules_alert_v2 in monitoring.tf.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// 1. Pods that restarted more than 3 times in the last 15 minutes
+KubePodInventory
+| where Namespace == "prod"
+| summarize RestartCount = max(PodRestartCount) by Name, bin(TimeGenerated, 5m)
+| where RestartCount > 3
+| order by TimeGenerated desc
+
+
+// 2. Node CPU usage over 80%, last 1 hour
+Perf
+| where ObjectName == "K8SNode" and CounterName == "cpuUsageNanoCores"
+| summarize AvgCPU = avg(CounterValue) by Computer, bin(TimeGenerated, 5m)
+| where AvgCPU > 80
+| order by TimeGenerated desc
+
+
+// 3. Container-level OOM kills / crash loops
+KubeEvents
+| where Reason in ("OOMKilling", "BackOff", "Failed", "Unhealthy")
+| project TimeGenerated, Namespace, Name, Reason, Message
+| order by TimeGenerated desc
+
+
+// 4. Application exceptions from App Insights, grouped by type
+AppExceptions
+| where TimeGenerated > ago(1h)
+| summarize Count = count() by ProblemId, OuterMessage
+| order by Count desc
+
+
+// 5. Database connection failures (MySQL) — feeds the db_connection_failures alert
+AppExceptions
+| where OuterMessage has_any ("MySqlException", "Unable to connect", "Access denied", "Connection refused")
+| summarize FailureCount = count() by bin(TimeGenerated, 5m)
+| where FailureCount >= 3
+| order by TimeGenerated desc
+
+
+// 6. Slow requests (p95 latency by page/route) from App Insights
+requests
+| where timestamp > ago(1h)
+| summarize p50 = percentile(duration, 50), p95 = percentile(duration, 95), Count = count() by name
+| order by p95 desc
+
+
+// 7. Failed requests (5xx / non-success) trend
+requests
+| where success == false
+| summarize FailedCount = count() by bin(timestamp, 5m), resultCode
+| order by timestamp desc
+
+
+// 8. Dependency (MySQL) call failures and latency — Application Map data
+dependencies
+| where type == "MySQL" or target has "mysql"
+| summarize Count = count(), Failures = countif(success == false), AvgDuration = avg(duration) by bin(timestamp, 5m)
+| order by timestamp desc
+
+
+// 9. Anomaly check — sudden spike in error rate vs the prior hour
+requests
+| where timestamp > ago(2h)
+| summarize Total = count(), Failed = countif(success == false) by bin(timestamp, 15m)
+| extend ErrorRate = round(100.0 * Failed / Total, 2)
+| order by timestamp desc
+
+
+// 10. Container Insights — node-level memory pressure
+Perf
+| where ObjectName == "K8SNode" and CounterName == "memoryWorkingSetPercentage"
+| summarize AvgMemPct = avg(CounterValue) by Computer, bin(TimeGenerated, 5m)
+| where AvgMemPct > 80
+| order by TimeGenerated desc

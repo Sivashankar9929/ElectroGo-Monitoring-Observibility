@@ -1,0 +1,168 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  acrName: 'electrogoacr20250630'
+  imageRepo: 'electrogo-app'
+  imageTag: '$(Build.BuildId)'
+  k8sNamespace: 'prod'
+  helmChartPath: 'k8s/helm/electrogo-chart'
+  azureSubscription: 'sc-azure-electrogo'   # Azure DevOps Service Connection name
+  resourceGroup: 'rg-electrogo-platform'
+  clusterName: 'aks-electrogo'
+
+stages:
+  # ── Stage 1: Build & Push image to ACR ─────────────────────────────────────
+  - stage: Build
+    displayName: 'Build & Push Docker Image'
+    jobs:
+      - job: BuildAndPush
+        displayName: 'Build and push to ACR'
+        steps:
+          - task: Docker@2
+            displayName: 'Build and push image to ACR'
+            inputs:
+              containerRegistry: 'sc-acr-electrogo'   # Docker Registry Service Connection
+              repository: '$(imageRepo)'
+              command: 'buildAndPush'
+              Dockerfile: '**/Dockerfile'
+              tags: '$(imageTag)'
+
+  # ── Stage 2: Deploy to AKS via Helm ────────────────────────────────────────
+  - stage: DeployToAKS
+    displayName: 'Deploy to AKS (prod)'
+    dependsOn: Build
+    jobs:
+      - deployment: DeployHelm
+        displayName: 'Helm upgrade/install'
+        environment: 'aks-prod'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: HelmInstaller@1
+                  displayName: 'Install Helm'
+                  inputs:
+                    helmVersionToInstall: 'latest'
+
+                # ── Connect to AKS ────────────────────────────────────────────
+                - task: AzureCLI@2
+                  displayName: 'Get AKS credentials'
+                  inputs:
+                    azureSubscription: '$(azureSubscription)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      az aks get-credentials \
+                        --resource-group $(resourceGroup) \
+                        --name $(clusterName) \
+                        --overwrite-existing \
+                        --admin
+
+                # ── Install NGINX Ingress Controller (idempotent) ─────────────
+                # FREE TRIAL: Public LoadBalancer — Azure auto-assigns a public IP.
+                - task: AzureCLI@2
+                  displayName: 'Install NGINX Ingress Controller'
+                  inputs:
+                    azureSubscription: '$(azureSubscription)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+                      helm repo update
+                      helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+                        --namespace ingress-nginx \
+                        --create-namespace \
+                        --set controller.replicaCount=1 \
+                        --set controller.resources.requests.cpu=100m \
+                        --set controller.resources.requests.memory=128Mi \
+                        --wait --timeout 5m
+
+                # ── Phase 6b: Install Prometheus + Grafana (idempotent) ───────
+                - task: AzureCLI@2
+                  displayName: 'Install kube-prometheus-stack (Prometheus + Grafana)'
+                  inputs:
+                    azureSubscription: '$(azureSubscription)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+                      helm repo update
+                      helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+                        --namespace monitoring \
+                        --create-namespace \
+                        -f k8s/monitoring/prometheus-grafana-values.yaml \
+                        --set grafana.adminPassword="$(GRAFANA_ADMIN_PASSWORD)" \
+                        --wait --timeout 10m
+                  # GRAFANA_ADMIN_PASSWORD: add as a secret pipeline variable
+                  # (variable group "electrogo-infra-outputs") — never commit it.
+
+                # ── Deploy app via Helm ───────────────────────────────────────
+                # Pipeline variable group required: "electrogo-infra-outputs"
+                #   TF_KEY_VAULT_NAME   = terraform output -raw key_vault_name
+                #   TF_KV_CSI_CLIENT_ID = terraform output -raw key_vault_secrets_provider_client_id
+                #   TF_TENANT_ID        = your Azure Tenant ID
+                - script: |
+                    helm upgrade --install electrogo $(helmChartPath) \
+                      --namespace $(k8sNamespace) \
+                      --create-namespace \
+                      --set image.repository=$(acrName).azurecr.io/$(imageRepo) \
+                      --set image.tag=$(imageTag) \
+                      --set secretProviderClass.keyvaultName=$(TF_KEY_VAULT_NAME) \
+                      --set secretProviderClass.userAssignedIdentityClientId=$(TF_KV_CSI_CLIENT_ID) \
+                      --set secretProviderClass.tenantId=$(TF_TENANT_ID) \
+                      --wait --timeout 10m \
+                      --atomic
+                  displayName: 'Helm upgrade/install to AKS'
+
+                # ── Post-deploy verification ──────────────────────────────────
+                - script: |
+                    echo "=============================="
+                    echo " Pods"
+                    echo "=============================="
+                    kubectl get pods -n $(k8sNamespace) -o wide
+
+                    echo ""
+                    echo "=============================="
+                    echo " Services"
+                    echo "=============================="
+                    kubectl get svc -n $(k8sNamespace)
+
+                    echo ""
+                    echo "=============================="
+                    echo " Ingress"
+                    echo "=============================="
+                    kubectl get ingress -n $(k8sNamespace)
+
+                    echo ""
+                    echo "=============================="
+                    echo " HPA"
+                    echo "=============================="
+                    kubectl get hpa -n $(k8sNamespace)
+
+                    echo ""
+                    echo "=============================="
+                    echo " SecretProviderClass"
+                    echo "=============================="
+                    kubectl get secretproviderclass -n $(k8sNamespace)
+
+                    echo ""
+                    echo "=============================="
+                    echo " NGINX Ingress Controller IP"
+                    echo "=============================="
+                    kubectl get svc -n ingress-nginx ingress-nginx-controller
+
+                    echo ""
+                    echo "=============================="
+                    echo " Recent Events"
+                    echo "=============================="
+                    kubectl get events -n $(k8sNamespace) --sort-by='.lastTimestamp' | tail -20
+                  displayName: 'Post-deploy verification'
+                  condition: always()

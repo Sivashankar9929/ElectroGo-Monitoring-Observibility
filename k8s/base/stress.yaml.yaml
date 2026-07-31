@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cpu-stress
+spec:
+  containers:
+  - name: stress
+    image: progrium/stress
+    args: ["--cpu", "4", "--timeout", "600s"]
+    resources:
+      requests:
+        cpu: "500m"
+      limits:
+        cpu: "1"

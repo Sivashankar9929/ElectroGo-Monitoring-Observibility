@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: electrogo-loadbalancer
+  namespace: prod
+  annotations:
+    # FREE TRIAL: Public LoadBalancer — Azure assigns a public IP automatically.
+    # Run: kubectl get svc electrogo-loadbalancer -n prod  to find the EXTERNAL-IP
+    service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path: /
+spec:
+  type: LoadBalancer
+  selector:
+    app: electrogo
+  ports:
+    - port: 80
+      targetPort: 8080
+      protocol: TCP

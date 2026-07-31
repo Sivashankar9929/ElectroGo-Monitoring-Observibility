@@ -1,0 +1,55 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ElectroGo Helm values — FREE TRIAL version
+# Public LoadBalancer + Public Ingress. No VPN, no Private DNS.
+# Access your app at: http://<EXTERNAL-IP> after deploying.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# FREE TRIAL: 1 replica to minimise node/CPU cost
+replicaCount: 1
+
+image:
+  repository: electrogoacr20250630.azurecr.io/electrogo-app
+  tag: v1
+  pullPolicy: IfNotPresent
+
+service:
+  targetPort: 8080
+
+# ── Ingress (public, no TLS for free trial) ───────────────────────────────────
+# Leave ingress.host empty ("") to match ALL incoming requests.
+# Access your site at http://<ingress-controller-external-ip>
+# To use a domain, set host: "yourdomain.com" and point DNS to the IP.
+ingress:
+  enabled: true
+  host: ""    # empty = match all hosts (access via raw IP)
+  tls:
+    enabled: false
+    secretName: electrogo-tls-secret
+
+# ── Key Vault CSI Driver ───────────────────────────────────────────────────────
+# IMPORTANT: Injected by the CD pipeline via --set flags from terraform outputs.
+# Do NOT hardcode these values.
+#   --set secretProviderClass.keyvaultName=$(TF_KEY_VAULT_NAME)
+#   --set secretProviderClass.userAssignedIdentityClientId=$(TF_KV_CSI_CLIENT_ID)
+#   --set secretProviderClass.tenantId=$(TF_TENANT_ID)
+secretProviderClass:
+  keyvaultName: ""                               # terraform output key_vault_name
+  userAssignedIdentityClientId: ""               # terraform output key_vault_secrets_provider_client_id
+  tenantId: "7276fb1d-241b-4606-bf7a-02455aa9580d"
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# ── HPA — FREE TRIAL: min 1 replica to avoid forcing extra nodes ──────────────
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 75
+
+namespace: electrogo

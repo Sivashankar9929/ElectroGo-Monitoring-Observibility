@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: electrogo
+  namespace: prod
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: electrogo
+  template:
+    metadata:
+      labels:
+        app: electrogo
+    spec:
+      containers:
+      - name: electrogo
+        image: electrogoacr20250630.azurecr.io/electrogo-app:v1
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+        env:
+        - name: ConnectionStrings__DefaultConnection
+          valueFrom:
+            secretKeyRef:
+              name: electrogo-secret
+              key: DB_CONNECTION_STRING
+        envFrom:
+        - configMapRef:
+            name: electrogo-config
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 8080
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+        volumeMounts:
+        - mountPath: /mnt/secrets-store
+          name: kv-secrets
+          readOnly: true
+      volumes:
+      - name: kv-secrets
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: electrogo-kv-secrets

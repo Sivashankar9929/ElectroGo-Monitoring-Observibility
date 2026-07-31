@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: electrogo-ingress
+  namespace: prod
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+spec:
+  # ingressClassName replaces the deprecated kubernetes.io/ingress.class annotation
+  # Required for Kubernetes >= 1.18 (cluster runs 1.36.x)
+  ingressClassName: nginx
+  # FREE TRIAL: No host — matches all requests.
+  # Access the app at: http://<NGINX-ingress-controller-external-ip>
+  # Run: kubectl get svc -n ingress-nginx ingress-nginx-controller
+  rules:
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: electrogo-clusterip
+            port:
+              number: 80
